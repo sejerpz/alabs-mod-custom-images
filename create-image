@@ -162,6 +162,12 @@ if ! command -v fakeroot > /dev/null; then
 	exit 1
 fi
 
+# the device tree of the Duo is patched with the tools of dtc
+if [ $PLATFORM = "modduo-new" ] && ! command -v fdtput > /dev/null; then
+	echo '    [ERR] fdtput not found, install it (e.g. apt install device-tree-compiler)'
+	exit 1
+fi
+
 # Duo X controller firmware (submodule)
 if [ $PLATFORM = "modduox-new" ] && [ ! -f $ALABS_ROOT/mod-duox-controller/Makefile ]; then
 	echo '    [ERR] mod-duox-controller not found, run: create-image modduox-new update'
@@ -372,6 +378,38 @@ if [ -n "$ALABS_OPENSSL" ]; then
 	   ! asroot install -o root -g root -m 755 $ALABS_OPENSSL_LIB $BASE_SYSTEM_DIR/usr/lib/libcrypto.so.1.0.0; then
 		echo 'Fail to install libcrypto'
 		exit 1
+	fi
+fi
+
+# system line of the Duo, for the HMI widgets: the MCU's UART3 (HMI_RFU_01/02 in mod-hw-duo)
+# reaches the A20's UART4 on PH4/PH5, disabled in the device tree. Itead coreboard only: on the
+# Marsboard UART4 is already in use and the pair lands on other pins. The upgrade writes this
+# file to both the dtb and dtb-backup partitions, and the kernel names the port ttyS4.
+if [ $PLATFORM = "modduo-new" ]; then
+	DUO_DTB=$BASE_SYSTEM_DIR/boot/modduo-mainline_itead.dtb
+	DUO_PIO=/soc/pinctrl@1c20800
+	DUO_UART4=/soc/serial@1c29000
+	if ! fdtget $DUO_DTB $DUO_PIO compatible > /dev/null || ! fdtget $DUO_DTB $DUO_UART4 compatible > /dev/null; then
+		echo 'Fail to find the UART4 of the Duo in ' $DUO_DTB
+		exit 1
+	fi
+	if [ "$(fdtget $DUO_DTB $DUO_UART4 status)" != "okay" ]; then
+		echo 'Enabling the system line of the Duo: UART4 on PH4/PH5'
+		# the first phandle that is free
+		DUO_PHANDLE=$(dtc -I dtb -O dts $DUO_DTB 2> /dev/null | sed -n 's/.*phandle = <\(0x[0-9a-f]*\)>;.*/\1/p' | \
+			while read p; do echo $((p)); done | sort -n | tail -1)
+		DUO_PHANDLE=$((DUO_PHANDLE + 1))
+		asroot fdtput -c $DUO_DTB $DUO_PIO/uart4-ph-pins && \
+		asroot fdtput -t s $DUO_DTB $DUO_PIO/uart4-ph-pins pins PH4 PH5 && \
+		asroot fdtput -t s $DUO_DTB $DUO_PIO/uart4-ph-pins function uart4 && \
+		asroot fdtput -t u $DUO_DTB $DUO_PIO/uart4-ph-pins phandle $DUO_PHANDLE && \
+		asroot fdtput -t s $DUO_DTB $DUO_UART4 pinctrl-names default && \
+		asroot fdtput -t u $DUO_DTB $DUO_UART4 pinctrl-0 $DUO_PHANDLE && \
+		asroot fdtput -t s $DUO_DTB $DUO_UART4 status okay
+		if [ ! $? -eq 0 ]; then
+			echo 'Fail to patch ' $DUO_DTB
+			exit 1
+		fi
 	fi
 fi
 
