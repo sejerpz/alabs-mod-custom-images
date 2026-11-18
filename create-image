@@ -413,6 +413,18 @@ if [ $PLATFORM = "modduo-new" ]; then
 	fi
 fi
 
+# files of the platform laid over the system, as they are in rootfs.d/<platform>
+if [ -d $ALABS_ROOT/rootfs.d/$PLATFORM ]; then
+	echo 'Copying new files: rootfs.d/'$PLATFORM
+	asroot cp -r --preserve=mode $ALABS_ROOT/rootfs.d/$PLATFORM/. $BASE_SYSTEM_DIR/
+fi
+
+# the Duo had no mod-system-control service: it is the one of the Duo X, its run script starts it on the system
+# line of the Itead boards only
+if [ $PLATFORM = "modduo-new" ]; then
+	asroot ln -sf ../mod-system-control.service $BASE_SYSTEM_DIR/etc/systemd/system/multi-user.target.wants/mod-system-control.service
+fi
+
 if [ $PLATFORM = "moddwarf-new" ]; then
 	echo 'Copying new files: alabs-mod-diagnostics-logs'
 	DIAG_SRC=$ALABS_ROOT/alabs-mod-diagnostics-logs
