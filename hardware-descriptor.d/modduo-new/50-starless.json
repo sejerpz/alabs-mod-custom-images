@@ -1,0 +1,21 @@
+{
+    "hmi_widget_displays": [
+        { "id": "left", "name": "Left display", "rect": [0, 0, 128, 64],
+          "controls": [["/hmi/knob1"], ["/hmi/footswitch1"]] },
+        { "id": "right", "name": "Right display", "rect": [128, 0, 128, 64],
+          "controls": [["/hmi/knob2"], ["/hmi/footswitch2"]] }
+    ],
+    "hmi_widget_areas": [
+        { "id": "left-a", "display": "left", "name": "Knob 1, left half", "rect": [0, 10, 64, 40], "cells": ["l-a"] },
+        { "id": "left-b", "display": "left", "name": "Knob 1, right half", "rect": [64, 10, 64, 40], "cells": ["l-b"] },
+        { "id": "left-knob", "display": "left", "name": "Knob 1", "rect": [0, 10, 128, 40], "cells": ["l-a", "l-b"] },
+        { "id": "left-foot", "display": "left", "name": "Footswitch 1", "rect": [0, 50, 128, 14], "cells": ["l-foot"] },
+        { "id": "left-full", "display": "left", "name": "Full screen", "rect": [0, 0, 128, 64], "cells": ["l-title", "l-a", "l-b", "l-foot"] },
+        { "id": "right-a", "display": "right", "name": "Knob 2, left half", "rect": [0, 10, 64, 40], "cells": ["r-a"] },
+        { "id": "right-b", "display": "right", "name": "Knob 2, right half", "rect": [64, 10, 64, 40], "cells": ["r-b"] },
+        { "id": "right-knob", "display": "right", "name": "Knob 2", "rect": [0, 10, 128, 40], "cells": ["r-a", "r-b"] },
+        { "id": "right-foot", "display": "right", "name": "Footswitch 2", "rect": [0, 50, 128, 14], "cells": ["r-foot"] },
+        { "id": "right-full", "display": "right", "name": "Full screen", "rect": [0, 0, 128, 64], "cells": ["r-title", "r-a", "r-b", "r-foot"] }
+    ],
+    "hmi_widget_pixel_format": "mono1"
+}
