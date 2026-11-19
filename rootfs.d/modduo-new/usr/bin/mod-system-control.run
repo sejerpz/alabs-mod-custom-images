@@ -1,18 +1,26 @@
 #!/bin/bash
 
-# The system line of the Duo, for the plugin widgets: the A20's UART4, wired to the HMI only on the Itead
-# boards and enabled in their device tree by the Starless image. Anywhere else there is nobody on the other
-# end: the service only tells systemd it is ready, so that the units after it do not wait for it.
+# The system line of the Duo, for the plugin widgets, enabled in the device tree by the Starless image: the A20's
+# UART4 on the Itead boards, its UART7 on the Marsboard ones. The port is found by the controller behind it, not
+# by number. Without one there is nobody on the other end: the service only tells systemd it is ready, so that
+# the units after it do not wait for it.
 
 SKIP_HW_DESC_INIT=1
 source /etc/mod-hardware-descriptor.env
 
-SYSTEM_SERIAL_PORT=/dev/ttyS4
 SYSTEM_BAUD_RATE=1500000
 
-if [ "${MODEL_ITEAD}" = "1" ] && [ "$(basename "$(readlink -f /sys/class/tty/ttyS4/device)")" = "1c29000.serial" ]; then
-    exec /usr/bin/mod-system-control ${SYSTEM_SERIAL_PORT} ${SYSTEM_BAUD_RATE}
+if [ "${MODEL_MARSBOARD}" = "1" ]; then
+    SYSTEM_UART=1c29c00.serial
+else
+    SYSTEM_UART=1c29000.serial
 fi
+
+for tty in /sys/class/tty/ttyS*; do
+    if [ "$(basename "$(readlink -f ${tty}/device)")" = "${SYSTEM_UART}" ]; then
+        exec /usr/bin/mod-system-control /dev/$(basename ${tty}) ${SYSTEM_BAUD_RATE}
+    fi
+done
 
 /usr/bin/python3 -c '
 import os
