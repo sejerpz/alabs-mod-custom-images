@@ -162,6 +162,12 @@ if ! command -v fakeroot > /dev/null; then
 	exit 1
 fi
 
+# the device tree of the Duo is patched with the tools of dtc
+if [ $PLATFORM = "modduo-new" ] && ! command -v fdtput > /dev/null; then
+	echo '    [ERR] fdtput not found, install it (e.g. apt install device-tree-compiler)'
+	exit 1
+fi
+
 # Duo X controller firmware (submodule)
 if [ $PLATFORM = "modduox-new" ] && [ ! -f $ALABS_ROOT/mod-duox-controller/Makefile ]; then
 	echo '    [ERR] mod-duox-controller not found, run: create-image modduox-new update'
@@ -373,6 +379,86 @@ if [ -n "$ALABS_OPENSSL" ]; then
 		echo 'Fail to install libcrypto'
 		exit 1
 	fi
+fi
+
+# system line of the Duo, for the HMI widgets: the MCU's UART3 (HMI_RFU_01/02 in mod-hw-duo)
+# reaches the A20's UART4 on PH4/PH5, disabled in the device tree. Itead coreboard: on the
+# Marsboard UART4 is already in use and the pair lands on other pins, see below. The upgrade writes this
+# file to both the dtb and dtb-backup partitions, and the kernel names the port ttyS4.
+if [ $PLATFORM = "modduo-new" ]; then
+	DUO_DTB=$BASE_SYSTEM_DIR/boot/modduo-mainline_itead.dtb
+	DUO_PIO=/soc/pinctrl@1c20800
+	DUO_UART4=/soc/serial@1c29000
+	if ! fdtget $DUO_DTB $DUO_PIO compatible > /dev/null || ! fdtget $DUO_DTB $DUO_UART4 compatible > /dev/null; then
+		echo 'Fail to find the UART4 of the Duo in ' $DUO_DTB
+		exit 1
+	fi
+	if [ "$(fdtget $DUO_DTB $DUO_UART4 status)" != "okay" ]; then
+		echo 'Enabling the system line of the Duo: UART4 on PH4/PH5'
+		# the first phandle that is free
+		DUO_PHANDLE=$(dtc -I dtb -O dts $DUO_DTB 2> /dev/null | sed -n 's/.*phandle = <\(0x[0-9a-f]*\)>;.*/\1/p' | \
+			while read p; do echo $((p)); done | sort -n | tail -1)
+		DUO_PHANDLE=$((DUO_PHANDLE + 1))
+		asroot fdtput -c $DUO_DTB $DUO_PIO/uart4-ph-pins && \
+		asroot fdtput -t s $DUO_DTB $DUO_PIO/uart4-ph-pins pins PH4 PH5 && \
+		asroot fdtput -t s $DUO_DTB $DUO_PIO/uart4-ph-pins function uart4 && \
+		asroot fdtput -t u $DUO_DTB $DUO_PIO/uart4-ph-pins phandle $DUO_PHANDLE && \
+		asroot fdtput -t s $DUO_DTB $DUO_UART4 pinctrl-names default && \
+		asroot fdtput -t u $DUO_DTB $DUO_UART4 pinctrl-0 $DUO_PHANDLE && \
+		asroot fdtput -t s $DUO_DTB $DUO_UART4 status okay
+		if [ ! $? -eq 0 ]; then
+			echo 'Fail to patch ' $DUO_DTB
+			exit 1
+		fi
+	fi
+fi
+
+# The same pair on the Marsboard core module (HAOYU CM-A20): J8 51/52 are its PI20/PI21, UART7, which the
+# device tree does not even declare. The node goes after the other serial ports, as the kernel numbers them
+# in device tree order: CC, MIDI and HMI keep ttyS1, ttyS2 and ttyS3, and UART7 becomes ttyS4. fdtput
+# would add it as the first node of /soc, so the tree is edited as source.
+if [ $PLATFORM = "modduo-new" ]; then
+	for DUO_DTB in $BASE_SYSTEM_DIR/boot/modduo-mainline_marsboard-nand.dtb $BASE_SYSTEM_DIR/boot/modduo-mainline_marsboard-emmc.dtb; do
+		[ -f $DUO_DTB ] || continue
+		fdtget $DUO_DTB /soc/serial@1c29c00 compatible > /dev/null 2>&1 && continue
+		echo 'Enabling the system line of the Duo: UART7 on PI20/PI21 in ' $(basename $DUO_DTB)
+		DUO_PHANDLE=$(dtc -I dtb -O dts $DUO_DTB 2> /dev/null | sed -n 's/.*phandle = <\(0x[0-9a-f]*\)>;.*/\1/p' | \
+			while read p; do echo $((p)); done | sort -n | tail -1)
+		DUO_PHANDLE=$(printf '0x%02x' $((DUO_PHANDLE + 1)))
+		# the clock controller, from the clock of UART5
+		DUO_CCU=$(fdtget -t x $DUO_DTB /soc/serial@1c29400 clocks 2> /dev/null | cut -d' ' -f1)
+		DUO_TMP=$(mktemp -d)
+		dtc -q -I dtb -O dts -o $DUO_TMP/in.dts $DUO_DTB && [ -n "$DUO_CCU" ] && \
+		awk -v pins="\n\t\t\tuart7-pi-pins {\n\t\t\t\tpins = \"PI20\", \"PI21\";\n\t\t\t\tfunction = \"uart7\";\n\t\t\t\tphandle = <$DUO_PHANDLE>;\n\t\t\t};\n" \
+			-v uart="\n\t\tserial@1c29c00 {\n\t\t\tcompatible = \"snps,dw-apb-uart\";\n\t\t\treg = <0x1c29c00 0x400>;\n\t\t\tinterrupts = <0x00 0x14 0x04>;\n\t\t\treg-shift = <0x02>;\n\t\t\treg-io-width = <0x04>;\n\t\t\tclocks = <0x$DUO_CCU 0x5f>;\n\t\t\tstatus = \"okay\";\n\t\t\tpinctrl-names = \"default\";\n\t\t\tpinctrl-0 = <$DUO_PHANDLE>;\n\t\t};\n" '
+			{ print }
+			/^\t\t\tuart5-ph-pins \{$/ { inpins = 1 }
+			inpins && /^\t\t\t\};$/ { printf "%s", pins; inpins = 0; pinsdone = 1 }
+			/^\t\tserial@1c29400 \{$/ { inuart = 1 }
+			inuart && /^\t\t\};$/ { printf "%s", uart; inuart = 0; uartdone = 1 }
+			END { exit !(pinsdone && uartdone) }' $DUO_TMP/in.dts > $DUO_TMP/out.dts && \
+		dtc -q -I dts -O dtb -o $DUO_TMP/out.dtb $DUO_TMP/out.dts && \
+		[ "$(fdtget $DUO_TMP/out.dtb /soc/serial@1c29c00 status)" = "okay" ] && \
+		asroot cp $DUO_TMP/out.dtb $DUO_DTB
+		DUO_RESULT=$?
+		rm -rf $DUO_TMP
+		if [ ! $DUO_RESULT -eq 0 ]; then
+			echo 'Fail to patch ' $DUO_DTB
+			exit 1
+		fi
+	done
+fi
+
+# files of the platform laid over the system, as they are in rootfs.d/<platform>
+if [ -d $ALABS_ROOT/rootfs.d/$PLATFORM ]; then
+	echo 'Copying new files: rootfs.d/'$PLATFORM
+	asroot cp -r --preserve=mode $ALABS_ROOT/rootfs.d/$PLATFORM/. $BASE_SYSTEM_DIR/
+fi
+
+# the Duo had no mod-system-control service: it is the one of the Duo X, its run script starts it on the system
+# line of the board, UART4 on the Itead ones and UART7 on the Marsboard ones
+if [ $PLATFORM = "modduo-new" ]; then
+	asroot ln -sf ../mod-system-control.service $BASE_SYSTEM_DIR/etc/systemd/system/multi-user.target.wants/mod-system-control.service
 fi
 
 if [ $PLATFORM = "moddwarf-new" ]; then
